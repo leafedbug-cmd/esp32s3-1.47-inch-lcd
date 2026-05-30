@@ -28,7 +28,6 @@
 // Boot button on GPIO 0
 #define BOOT_BUTTON_PIN         0
 #define BOOT_BUTTON_DEBOUNCE_MS 50
-#define BOOT_BUTTON_LONG_MS     1500   // hold ≥1.5 s → toggle sniffer mode
 
 // -----------------------------------------------------------------------------
 // Globals
@@ -71,8 +70,6 @@ static uint32_t last_fetch          = 0;
 static uint32_t last_clock          = 0;
 static uint32_t last_boot_press     = 0;
 static bool     boot_button_pressed = false;
-static uint32_t boot_hold_start     = 0;
-static bool     boot_long_fired     = false;
 static bool     sniffer_mode        = false;
 
 // Forward declarations
@@ -133,54 +130,32 @@ static void boot_splash() {
 }
 
 // -----------------------------------------------------------------------------
-// Boot button handler — short press: pause/resume · long press: sniffer toggle
+// Boot button handler — short press: enter/exit sniffer UI
 // -----------------------------------------------------------------------------
 static void check_boot_button() {
-    bool held = (digitalRead(BOOT_BUTTON_PIN) == LOW);  // active-low
+    bool pressed = (digitalRead(BOOT_BUTTON_PIN) == LOW);  // active-low
     uint32_t now = millis();
 
-    if (held) {
-        if (!boot_button_pressed) {
-            // Fresh press — debounce guard
-            if ((now - last_boot_press) > BOOT_BUTTON_DEBOUNCE_MS) {
-                boot_button_pressed = true;
-                boot_hold_start     = now;
-                boot_long_fired     = false;
-                last_boot_press     = now;
-            }
-        } else {
-            // Button is still held — check for long-press threshold
-            if (!boot_long_fired && (now - boot_hold_start) >= BOOT_BUTTON_LONG_MS) {
-                boot_long_fired = true;
+    // On fresh press (debounced) toggle sniffer mode
+    if (pressed && !boot_button_pressed && (now - last_boot_press) > BOOT_BUTTON_DEBOUNCE_MS) {
+        boot_button_pressed = true;
+        last_boot_press = now;
 
-                // Long-press: toggle sniffer mode
-                sniffer_mode = !sniffer_mode;
-                if (sniffer_mode) {
-                    sniffer_mgr.start();
-                    led_mgr.set_mode(12);  // scanner mode
-                    Serial.println("[BOOT] Entering sniffer mode");
-                } else {
-                    sniffer_mgr.stop();
-                    boot_splash();
-                    led_mgr.set_mode(get_led_mode_for_screen(current_screen));
-                    Serial.println("[BOOT] Exiting sniffer mode");
-                }
-            }
+        sniffer_mode = !sniffer_mode;
+        if (sniffer_mode) {
+            sniffer_mgr.start();
+            led_mgr.set_mode(12);  // scanner mode
+            Serial.println("[BOOT] Entering sniffer mode");
+        } else {
+            sniffer_mgr.stop();
+            boot_splash();
+            led_mgr.set_mode(get_led_mode_for_screen(current_screen));
+            Serial.println("[BOOT] Exiting sniffer mode");
         }
-    } else {
-        // Released
-        if (boot_button_pressed && !boot_long_fired) {
-            // Short press: toggle auto-rotate (only when not in sniffer mode)
-            if (!sniffer_mode) {
-                auto_rotate = !auto_rotate;
-                led_mgr.set_mode(auto_rotate
-                    ? get_led_mode_for_screen(current_screen)
-                    : 11);  // police flash = paused
-                Serial.printf("[BOOT] auto-rotate %s\n", auto_rotate ? "ON" : "OFF");
-            }
-        }
+
+    } else if (!pressed) {
+        // Reset press state on release
         boot_button_pressed = false;
-        boot_long_fired     = false;
     }
 }
 
