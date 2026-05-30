@@ -132,7 +132,34 @@ inline void draw_bar(int x, int y, int w, const char* label, int value_pct,
     spr.drawString(buf, x + w, y + BAR_H / 2);
 }
 
-// Draw a value label pair: "LABEL  VALUE"
+// Draw a full-width bar (no label area) — used in portrait mode for big bars
+// Percentage drawn as text to the right of the bar
+inline void draw_full_bar(int x, int y, int w, int value_pct,
+                           uint16_t bar_color = COLOR_GREEN) {
+    if (value_pct < 0) value_pct = 0;
+    if (value_pct > 100) value_pct = 100;
+    if (value_pct >= 90) bar_color = COLOR_RED;
+    else if (value_pct >= 75) bar_color = COLOR_ORANGE;
+
+    int pct_w = 26;         // px reserved for "100%" text
+    int bw    = w - pct_w;
+
+    spr.fillRect(x, y, bw, BAR_H, COLOR_BG_PANEL);
+    spr.drawRect(x, y, bw, BAR_H, COLOR_GREY_DARK);
+
+    int fill_w = (bw - 2) * value_pct / 100;
+    if (fill_w > 0)
+        spr.fillRect(x + 1, y + 1, fill_w, BAR_H - 2, bar_color);
+
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%d%%", value_pct);
+    spr.setTextFont(FONT_TINY);
+    spr.setTextColor(COLOR_WHITE, COLOR_BG);
+    spr.setTextDatum(ML_DATUM);
+    spr.drawString(buf, x + bw + 2, y + BAR_H / 2);
+}
+
+
 inline void draw_kv(int x, int y, const char* key, const char* val,
                     uint16_t val_color = COLOR_CYAN) {
     spr.setTextFont(FONT_TINY);

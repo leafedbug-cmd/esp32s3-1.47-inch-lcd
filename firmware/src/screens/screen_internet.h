@@ -1,7 +1,6 @@
 #pragma once
 // =============================================================================
-// Screen 3: Internet Status
-// Weather, IP, latency, download/upload speeds
+// Screen 4: Internet Status (portrait 172x320, bigger text)
 // =============================================================================
 
 #include "screen_base.h"
@@ -9,7 +8,7 @@
 class ScreenInternet : public ScreenBase {
 public:
     const char* name()      const override { return ">_ INTERNET"; }
-    const char* index_str() const override { return "3/6"; }
+    const char* index_str() const override { return "4/8"; }
 
     void draw() override {
         display_clear();
@@ -18,71 +17,96 @@ public:
         InternetData& d = g_data.internet;
         char buf[48];
 
-        // ---- Weather (big top section) ----
-        int wy = CONTENT_Y + 2;
+        int y = CONTENT_Y + 6;
+
+        // ---- Weather ----
         spr.setTextFont(FONT_SMALL);
         spr.setTextColor(COLOR_ORANGE, COLOR_BG);
         spr.setTextDatum(TL_DATUM);
-        spr.drawString(d.weather, COL1_X, wy);
+        spr.drawString(d.weather, COL1_X, y);
 
-        // Weather icon (emoji-style char)
         spr.setTextFont(FONT_SMALL);
         spr.setTextColor(COLOR_YELLOW, COLOR_BG);
         spr.setTextDatum(TR_DATUM);
-        spr.drawString(d.weather_icon, SCREEN_WIDTH - 4, wy);
+        spr.drawString(d.weather_icon, SCREEN_WIDTH - 4, y);
 
-        draw_divider(wy + 18);
+        y += 22;
+        draw_divider(y);
+        y += 10;
 
-        // ---- Grid of stats ----
-        int gy = wy + 22;
-
-        // External IP
+        // ---- External IP ----
         spr.setTextFont(FONT_TINY);
         spr.setTextColor(COLOR_GREY_DIM, COLOR_BG);
         spr.setTextDatum(TL_DATUM);
-        spr.drawString("EXT IP", COL1_X, gy);
+        spr.drawString("EXT IP", COL1_X, y);
+        y += 10;
+        spr.setTextFont(FONT_SMALL);
         spr.setTextColor(COLOR_CYAN, COLOR_BG);
-        spr.drawString(d.external_ip, COL1_X + 42, gy);
+        spr.drawString(d.external_ip, COL1_X, y);
 
-        gy += 14;
+        y += 24;
+        draw_divider(y);
+        y += 10;
 
-        // Latency
+        // ---- Ping — big colour-coded ----
+        spr.setTextFont(FONT_TINY);
         spr.setTextColor(COLOR_GREY_DIM, COLOR_BG);
-        spr.drawString("PING", COL1_X, gy);
+        spr.setTextDatum(TL_DATUM);
+        spr.drawString("PING LATENCY", COL1_X, y);
+        y += 10;
+
         uint16_t ping_col = d.latency_ms > 200 ? COLOR_RED
                           : d.latency_ms > 80  ? COLOR_ORANGE
                           : COLOR_GREEN;
         snprintf(buf, sizeof(buf), "%d ms", d.latency_ms);
+        spr.setTextFont(FONT_MEDIUM);
         spr.setTextColor(ping_col, COLOR_BG);
-        spr.drawString(buf, COL1_X + 42, gy);
+        spr.setTextDatum(MC_DATUM);
+        spr.drawString(buf, SCREEN_WIDTH / 2, y + 13);
 
-        // Download speed
+        y += 36;
+        draw_divider(y);
+        y += 10;
+
+        // ---- Download speed ----
+        spr.setTextFont(FONT_TINY);
         spr.setTextColor(COLOR_GREY_DIM, COLOR_BG);
-        spr.drawString("DOWN", COL2_X, gy);
+        spr.setTextDatum(TL_DATUM);
+        spr.drawString("DOWNLOAD", COL1_X, y);
+        y += 10;
+
         snprintf(buf, sizeof(buf), "%.1f Mb/s", d.dl_mbps);
+        spr.setTextFont(FONT_MEDIUM);
         spr.setTextColor(COLOR_GREEN, COLOR_BG);
-        spr.drawString(buf, COL2_X + 34, gy);
+        spr.setTextDatum(MC_DATUM);
+        spr.drawString(buf, SCREEN_WIDTH / 2, y + 13);
 
-        // Upload speed
+        y += 36;
+
+        float max_speed = 1000.0f;
+        int dl_pct = constrain((int)(d.dl_mbps / max_speed * 100.0f), 0, 100);
+        draw_full_bar(COL1_X, y, CONTENT_W, dl_pct, COLOR_GREEN);
+
+        y += BAR_H + 16;
+        draw_divider(y);
+        y += 10;
+
+        // ---- Upload speed ----
+        spr.setTextFont(FONT_TINY);
         spr.setTextColor(COLOR_GREY_DIM, COLOR_BG);
-        spr.drawString("UP", COL3_X, gy);
+        spr.setTextDatum(TL_DATUM);
+        spr.drawString("UPLOAD", COL1_X, y);
+        y += 10;
+
         snprintf(buf, sizeof(buf), "%.1f Mb/s", d.ul_mbps);
+        spr.setTextFont(FONT_MEDIUM);
         spr.setTextColor(COLOR_CYAN_DIM, COLOR_BG);
-        spr.drawString(buf, COL3_X + 20, gy);
+        spr.setTextDatum(MC_DATUM);
+        spr.drawString(buf, SCREEN_WIDTH / 2, y + 13);
 
-        gy += 16;
-        draw_divider(gy);
-        gy += 4;
-
-        // ---- Speed bars ----
-        float max_speed = 1000.0f;  // 1Gbps reference
-        int dl_pct = (int)(d.dl_mbps / max_speed * 100.0f);
-        int ul_pct = (int)(d.ul_mbps / max_speed * 100.0f);
-        dl_pct = constrain(dl_pct, 0, 100);
-        ul_pct = constrain(ul_pct, 0, 100);
-
-        draw_bar(COL1_X, gy, CONTENT_W / 2 - 4, "DL", dl_pct, COLOR_GREEN);
-        draw_bar(COL1_X + CONTENT_W / 2, gy, CONTENT_W / 2 - 4, "UL", ul_pct, COLOR_CYAN);
+        y += 36;
+        int ul_pct = constrain((int)(d.ul_mbps / max_speed * 100.0f), 0, 100);
+        draw_full_bar(COL1_X, y, CONTENT_W, ul_pct, COLOR_CYAN);
 
         draw_footer("NETWORK STATUS", true);
         display_flush();
