@@ -67,16 +67,25 @@ public:
         _mode_timer = millis();
     }
 
-    // Blink cyan — WiFi device newly detected
+    // Provide live sniffer context for scanner mode rendering.
+    // screen_idx: 0=WiFi, 1=BLE, 2=Signal
+    void set_sniffer_state(uint8_t screen_idx, int wifi_count, int ble_count, bool sd_ok) {
+        _sniffer_screen = screen_idx;
+        _sniffer_wifi   = wifi_count < 0 ? 0 : wifi_count;
+        _sniffer_ble    = ble_count < 0 ? 0 : ble_count;
+        _sniffer_sd_ok  = sd_ok;
+    }
+
+    // Blink green — WiFi device newly detected
     void blink_wifi(int pulses = 2) {
-        _blink_color = _strip.Color(0, 140, 255);   // cyan
+        _blink_color = _green(160);
         _blink_count = pulses * 2;
         _blink_ms    = millis();
     }
 
-    // Blink purple — BLE device newly detected
+    // Blink blue — BLE device newly detected
     void blink_ble(int pulses = 2) {
-        _blink_color = _strip.Color(160, 0, 255);   // purple
+        _blink_color = _blue(160);
         _blink_count = pulses * 2;
         _blink_ms    = millis();
     }
@@ -87,12 +96,18 @@ public:
     static constexpr int NUM_TOTAL_MODES = 13;  // includes scanner mode (12)
 
 private:
-    Adafruit_NeoPixel _strip { RGB_LED_COUNT, RGB_LED_PIN, NEO_GRB + NEO_KHZ800 };
+    Adafruit_NeoPixel _strip { RGB_LED_COUNT, RGB_LED_PIN, NEO_RGB + NEO_KHZ800 };
     uint8_t  _mode        = 0;
     uint32_t _mode_timer  = 0;
     uint32_t _last_update = 0;
     uint32_t _phase       = 0;
     bool     _lock_mode   = false;
+
+    // Live sniffer context for functional scanner LED behavior
+    uint8_t  _sniffer_screen = 0;
+    int      _sniffer_wifi   = 0;
+    int      _sniffer_ble    = 0;
+    bool     _sniffer_sd_ok  = true;
 
     // Blink state
     uint32_t _blink_color = 0;
@@ -105,9 +120,9 @@ private:
         switch (_mode) {
             case 0:  c = _rainbow();              break;
             case 1:  c = _breathe(0, 255, 0);     break;  // green
-            case 2:  c = _breathe(0, 200, 255);   break;  // cyan
-            case 3:  c = _breathe(160, 0, 255);   break;  // purple
-            case 4:  c = _breathe(255, 140, 0);   break;  // orange
+            case 2:  c = _breathe(0, 0, 255);     break;  // blue
+            case 3:  c = _breathe(255, 0, 0);     break;  // red
+            case 4:  c = _breathe(255, 220, 0);   break;  // yellow
             case 5:  c = _disco();                 break;
             case 6:  c = _fire();                  break;
             case 7:  c = _ice();                   break;
@@ -124,7 +139,10 @@ private:
     // ------------------------------------------------------------------
 
     uint32_t _rainbow() {
-        return _wheel((uint8_t)(_phase & 0xFF));
+        static const uint32_t pal[] = {
+            _red(120), _green(120), _blue(120), _yellow(120)
+        };
+        return pal[(_phase / 12) % 4];
     }
 
     uint32_t _breathe(uint8_t r, uint8_t g, uint8_t b) {
@@ -135,24 +153,22 @@ private:
 
     uint32_t _disco() {
         static const uint8_t pal[][3] = {
-            {255, 0,   80 }, {0, 255, 20  }, {0,   80,  255},
-            {255, 180, 0  }, {200, 0, 255 }, {0,   255, 200},
-            {255, 255, 0  }, {0,   220, 220},
+            {255,   0,   0}, {0, 255,   0}, {0,   0, 255}, {255, 220, 0},
+            {255,   0,   0}, {0, 255,   0}, {0,   0, 255}, {255, 220, 0},
         };
         uint8_t idx = (_phase / 5) % 8;
         return _strip.Color(pal[idx][0] >> 1, pal[idx][1] >> 1, pal[idx][2] >> 1);
     }
 
     uint32_t _fire() {
-        uint8_t f = 60 + (uint8_t)((_phase * 37 + _phase * _phase * 3) & 0x5F);
-        return _strip.Color(f, f >> 3, 0);
+        uint8_t flicker = 90 + (uint8_t)((_phase * 37 + _phase * _phase * 3) & 0x5F);
+        bool yellow_peak = ((_phase >> 2) & 0x03) == 0;
+        return yellow_peak ? _strip.Color(flicker, (uint8_t)(flicker * 7 / 8), 0)
+                           : _strip.Color(flicker, 0, 0);
     }
 
     uint32_t _ice() {
-        float t   = sinf((float)_phase * 0.04f);
-        uint8_t b = (uint8_t)(80.0f + 70.0f * t);
-        uint8_t w = (uint8_t)(30.0f + 30.0f * t);
-        return _strip.Color(w, w, b);
+        return _breathe(0, 0, 200);
     }
 
     uint32_t _status_indicator() {
@@ -166,17 +182,15 @@ private:
     }
 
     uint32_t _cyberpunk() {
-        uint8_t p = (uint8_t)(_phase & 0xFF);
-        uint8_t r = (p < 128) ? 0 : (uint8_t)((p - 128) * 2);
-        uint8_t b = (p < 128) ? (uint8_t)(p * 2) : (uint8_t)((255 - p) * 2);
-        return _strip.Color(r >> 1, 0, b >> 1);
+        uint8_t p = (uint8_t)(_phase & 0x3F);
+        uint8_t v = (p < 32) ? (uint8_t)(80 + p * 3) : (uint8_t)(80 + (63 - p) * 3);
+        return ((_phase >> 6) & 0x01) ? _strip.Color(v, 0, 0) : _strip.Color(0, 0, v);
     }
 
     uint32_t _ocean() {
-        float t   = sinf((float)_phase * 0.03f);
-        uint8_t b = (uint8_t)(80.0f + 70.0f * t);
-        uint8_t g = (uint8_t)(20.0f + 35.0f * t);
-        return _strip.Color(0, g, b);
+        float t = sinf((float)_phase * 0.025f);
+        uint8_t v = (uint8_t)(70.0f + 60.0f * (0.5f + 0.5f * t));
+        return ((_phase >> 5) & 0x01) ? _strip.Color(0, v, 0) : _strip.Color(0, 0, v);
     }
 
     uint32_t _police() {
@@ -194,13 +208,48 @@ private:
         return _strip.Color(0, 0, 0);
     }
 
-    // Mode 12: fast blue/teal sweep — sniffer is actively scanning
+    // Mode 12: functional sniffer indicator
+    // - Color = current screen (WiFi/BLE/Signal)
+    // - Pulse rate/brightness = detection density
+    // - SD logging failure = red alert pulse
     uint32_t _scanner() {
-        uint8_t p = (uint8_t)((_phase * 4) & 0xFF);
-        uint8_t b = (p < 128) ? p * 2 : (uint8_t)((255 - p) * 2);
-        uint8_t g = b >> 3;
-        return _strip.Color(0, g, b >> 1);
+        if (!_sniffer_sd_ok) {
+            uint8_t pulse = ((_phase >> 3) & 0x01) ? 170 : 35;
+            return _red(pulse);
+        }
+
+        uint32_t base = _green(120);
+        switch (_sniffer_screen) {
+            case 0: base = _green(120);  break;  // WiFi screen
+            case 1: base = _blue(120);   break;  // BLE screen
+            case 2: base = _yellow(120); break;  // Signal screen
+            default: break;
+        }
+
+        int total = _sniffer_wifi + _sniffer_ble;
+        if (total > 40) total = 40;
+
+        // More detections => brighter and quicker pulse.
+        uint8_t floor = (uint8_t)(28 + total * 2);
+        uint8_t span  = (uint8_t)(35 + total * 3);
+        float t = sinf((float)_phase * (0.045f + total * 0.0012f));
+        uint8_t dyn = (uint8_t)(floor + span * (0.5f + 0.5f * t));
+
+        uint8_t r = (base >> 16) & 0xFF;
+        uint8_t g = (base >> 8) & 0xFF;
+        uint8_t b = base & 0xFF;
+
+        r = (uint8_t)((uint16_t)r * dyn / 255);
+        g = (uint8_t)((uint16_t)g * dyn / 255);
+        b = (uint8_t)((uint16_t)b * dyn / 255);
+
+        return _strip.Color(r, g, b);
     }
+
+    uint32_t _red(uint8_t v)    { return _strip.Color(v, 0, 0); }
+    uint32_t _green(uint8_t v)  { return _strip.Color(0, v, 0); }
+    uint32_t _blue(uint8_t v)   { return _strip.Color(0, 0, v); }
+    uint32_t _yellow(uint8_t v) { return _strip.Color(v, (uint8_t)(v * 7 / 8), 0); }
 
     uint32_t _wheel(uint8_t pos) {
         pos = 255 - pos;

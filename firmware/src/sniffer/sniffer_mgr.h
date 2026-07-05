@@ -13,19 +13,26 @@
 #define SNIFFER_MAX_WIFI        20
 #define SNIFFER_MAX_BLE         25
 #define SNIFFER_WIFI_SCAN_MS    4000   // ms between WiFi scan cycles
+#define SNIFFER_NEW_MS          6000   // ms a device is considered "new"
 
 struct SniffedWifi {
-    char    ssid[33];
-    char    bssid[18];
-    int     rssi;
-    uint8_t channel;
-    bool    open;
+    char     ssid[33];
+    char     bssid[18];
+    int      rssi;
+    uint8_t  channel;
+    bool     open;
+    uint32_t first_seen_ms;
+    uint32_t last_seen_ms;
+    uint32_t seen_count;
 };
 
 struct SniffedBle {
-    char name[33];
-    char address[18];
-    int  rssi;
+    char     name[33];
+    char     address[18];
+    int      rssi;
+    uint32_t first_seen_ms;
+    uint32_t last_seen_ms;
+    uint32_t seen_count;
 };
 
 // Forward declare so callback can call private method
@@ -58,28 +65,32 @@ public:
         if (_active) return;
         _active = true;
 
-        wifi_count     = 0;
-        ble_count      = 0;
-        new_wifi       = false;
-        new_ble        = false;
-        _seen_wifi_n   = 0;
-        _seen_ble_n    = 0;
+        wifi_count      = 0;
+        ble_count       = 0;
+        new_wifi        = false;
+        new_ble         = false;
+        _seen_wifi_n    = 0;
+        _seen_ble_n     = 0;
         _last_wifi_scan = 0;
         _wifi_scanning  = false;
+        _last_ble_scan  = 0;
+        _ble_scanning   = false;
 
         // Lazy-init BLE (only happens on first sniffer activation)
         if (!_ble_inited) {
-            BLEDevice::init("Blip-Sniffer");
+            BLEDevice::init("");
             _ble_inited = true;
         }
         _ble_scan = BLEDevice::getScan();
         _ble_cb.mgr = this;
         _ble_scan->setAdvertisedDeviceCallbacks(&_ble_cb, false);
         _ble_scan->setActiveScan(true);
-        _ble_scan->setInterval(100);
-        _ble_scan->setWindow(99);
-        // duration=0 = indefinite non-blocking scan; callbacks fire per advertisement
-        _ble_scan->start(0, false);
+        _ble_scan->setInterval(150);
+        _ble_scan->setWindow(120);
+        // Scan for 5 seconds at a time (periodic restart is more reliable than duration=0)
+        _ble_scan->start(5, false);
+        _ble_scanning  = true;
+        _last_ble_scan = millis();
     }
 
     // Exit sniffer mode
@@ -88,6 +99,7 @@ public:
         _active = false;
         if (_ble_scan) _ble_scan->stop();
         if (_wifi_scanning) { WiFi.scanDelete(); _wifi_scanning = false; }
+        _ble_scanning = false;
     }
 
     bool active() const { return _active; }
@@ -108,7 +120,7 @@ public:
         if (_wifi_scanning) {
             int16_t n = WiFi.scanComplete();
             if (n == WIFI_SCAN_FAILED) {
-                _wifi_scanning = false;
+                _wifi_scanning  = false;
                 _last_wifi_scan = now - SNIFFER_WIFI_SCAN_MS + 2000;  // retry sooner
             } else if (n >= 0) {
                 _wifi_scanning = false;
@@ -116,17 +128,32 @@ public:
                 WiFi.scanDelete();
             }
         }
+
+        // Restart BLE scan every ~6s (5s scan + 1s gap)
+        if (!_ble_scanning && _ble_scan && (now - _last_ble_scan >= 1000)) {
+            _ble_scan->clearResults();
+            _ble_scan->start(5, false);
+            _ble_scanning  = true;
+            _last_ble_scan = now;
+        }
+        // Check if BLE scan finished — isScanning() not available; use elapsed time
+        if (_ble_scanning && _ble_scan && (now - _last_ble_scan >= 5500)) {
+            _ble_scanning  = false;
+            _last_ble_scan = now;
+        }
     }
 
 private:
-    bool             _active      = false;
-    bool             _ble_inited  = false;
-    BLEScan*         _ble_scan    = nullptr;
+    bool              _active      = false;
+    bool              _ble_inited  = false;
+    BLEScan*          _ble_scan    = nullptr;
     _BleSnifferCallback _ble_cb;
-    SemaphoreHandle_t _mutex      = nullptr;
+    SemaphoreHandle_t _mutex       = nullptr;
 
     uint32_t _last_wifi_scan = 0;
     bool     _wifi_scanning  = false;
+    uint32_t _last_ble_scan  = 0;
+    bool     _ble_scanning   = false;
 
     char _seen_bssid[SNIFFER_MAX_WIFI][18];
     int  _seen_wifi_n = 0;
@@ -158,10 +185,22 @@ private:
                 int idx = wifi_count;
                 strncpy(wifi[idx].ssid,   WiFi.SSID(i).c_str(), 32); wifi[idx].ssid[32] = '\0';
                 strncpy(wifi[idx].bssid,  bssid, 17);                wifi[idx].bssid[17] = '\0';
-                wifi[idx].rssi    = WiFi.RSSI(i);
-                wifi[idx].channel = (uint8_t)WiFi.channel(i);
-                wifi[idx].open    = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+                wifi[idx].rssi         = WiFi.RSSI(i);
+                wifi[idx].channel      = (uint8_t)WiFi.channel(i);
+                wifi[idx].open         = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+                wifi[idx].first_seen_ms = millis();
+                wifi[idx].last_seen_ms  = millis();
+                wifi[idx].seen_count    = 1;
                 wifi_count = idx + 1;
+            } else if (in_list) {
+                // update last_seen on existing entry
+                for (int k = 0; k < (int)wifi_count; k++) {
+                    if (strncmp(wifi[k].bssid, bssid, 17) == 0) {
+                        wifi[k].last_seen_ms = millis();
+                        wifi[k].seen_count++;
+                        break;
+                    }
+                }
             }
             if (!seen && _seen_wifi_n < SNIFFER_MAX_WIFI) {
                 strncpy(_seen_bssid[_seen_wifi_n], bssid, 17);
@@ -174,8 +213,8 @@ private:
 
     // Called from BT stack task — protect ble[] with mutex
     void _on_ble_device(BLEAdvertisedDevice& device) {
-        std::string addr_s = device.getAddress().toString();
-        const char* addr   = addr_s.c_str();
+        String addr_s = device.getAddress().toString();
+        const char* addr = addr_s.c_str();
 
         if (!_mutex || xSemaphoreTake(_mutex, pdMS_TO_TICKS(5)) != pdTRUE) return;
 
@@ -202,8 +241,19 @@ private:
             ble[idx].name[32] = '\0';
             strncpy(ble[idx].address, addr, 17);
             ble[idx].address[17] = '\0';
-            ble[idx].rssi = device.getRSSI();
+            ble[idx].rssi          = device.getRSSI();
+            ble[idx].first_seen_ms = millis();
+            ble[idx].last_seen_ms  = millis();
+            ble[idx].seen_count    = 1;
             ble_count = idx + 1;
+        } else if (in_list) {
+            for (int k = 0; k < (int)ble_count; k++) {
+                if (strncmp(ble[k].address, addr, 17) == 0) {
+                    ble[k].last_seen_ms = millis();
+                    ble[k].seen_count++;
+                    break;
+                }
+            }
         }
         if (!seen && _seen_ble_n < SNIFFER_MAX_BLE) {
             strncpy(_seen_mac[_seen_ble_n], addr, 17);
