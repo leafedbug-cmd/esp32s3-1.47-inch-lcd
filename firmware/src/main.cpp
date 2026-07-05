@@ -204,22 +204,29 @@ void setup() {
 
     // Display
     display_init();
+    Serial.println("[BLIP] Display init complete");
     boot_splash();
+    Serial.println("[BLIP] Boot splash complete");
 
     // RGB LED
     led_mgr.begin();
+    Serial.println("[BLIP] RGB LED init complete");
 
     // Sniffer (lazy BLE init — just allocates mutex here)
     sniffer_mgr.begin();
+    Serial.println("[BLIP] Sniffer init complete");
 
     // WiFi
     wifi_mgr.begin();
+    Serial.printf("[BLIP] WiFi init complete: %s\n", g_data.wifi_ok ? "connected" : "offline");
 
     // Initial data fetch
     api_client.fetch();
+    Serial.printf("[BLIP] API fetch complete: %s\n", g_data.api_ok ? "ok" : "offline");
 
     // Touch controller (no-op when TOUCH_ENABLED=0)
     touch_mgr.begin();
+    Serial.println("[BLIP] Touch init complete");
 
     // Enter first screen
     screens[current_screen]->on_enter();

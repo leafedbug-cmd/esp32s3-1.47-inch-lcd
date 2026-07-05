@@ -24,9 +24,8 @@ inline void display_init() {
     // Backlight — drive HIGH first as a guaranteed fallback, then apply PWM
     pinMode(BACKLIGHT_PIN, OUTPUT);
     digitalWrite(BACKLIGHT_PIN, HIGH);
-    ledcSetup(BACKLIGHT_CHANNEL, BACKLIGHT_FREQ, BACKLIGHT_RESOLUTION);
-    ledcAttachPin(BACKLIGHT_PIN, BACKLIGHT_CHANNEL);
-    ledcWrite(BACKLIGHT_CHANNEL, BACKLIGHT_DEFAULT);
+    ledcAttach(BACKLIGHT_PIN, BACKLIGHT_FREQ, BACKLIGHT_RESOLUTION);
+    ledcWrite(BACKLIGHT_PIN, BACKLIGHT_DEFAULT);
 
     // Full-screen sprite (uses PSRAM)
     spr.setColorDepth(16);
@@ -34,7 +33,7 @@ inline void display_init() {
 }
 
 inline void display_set_brightness(uint8_t brightness) {
-    ledcWrite(BACKLIGHT_CHANNEL, brightness);
+    ledcWrite(BACKLIGHT_PIN, brightness);
 }
 
 // Push the sprite to the display (double-buffer flip)
