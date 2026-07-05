@@ -103,7 +103,7 @@
 // -----------------------------------------------------------------------------
 #define SCREEN_WIDTH    172
 #define SCREEN_HEIGHT   320
-#define SCREEN_ROTATION 2
+#define SCREEN_ROTATION 0
 
 // -----------------------------------------------------------------------------
 // Screen timing
