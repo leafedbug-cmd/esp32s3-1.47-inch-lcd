@@ -23,6 +23,7 @@
 #include "screens/flock_screen_radar.h"
 #include "screens/flock_screen_list.h"
 #include "screens/flock_screen_info.h"
+#include "screens/flock_screen_alert.h"
 
 #define BOOT_BUTTON_PIN         0
 #define BOOT_BUTTON_DEBOUNCE_MS 50
@@ -47,6 +48,7 @@ static LedMgr           led_mgr;
 static FlockRadarScreen scr_radar;
 static FlockListScreen  scr_list;
 static FlockInfoScreen  scr_info;
+static FlockAlertScreen scr_alert;
 
 static int      current_screen      = 0;
 static uint32_t last_boot_press     = 0;
@@ -56,6 +58,54 @@ static int      last_led_mode       = -1;
 static const char* FLOCK_LOG_PATH = "/flock_log.csv";
 static uint32_t sd_logged_count[FLOCK_MAX_HITS] = {0};
 static uint32_t sd_last_log_ms[FLOCK_MAX_HITS]  = {0};
+static uint32_t serial_last_status_ms            = 0;
+
+// USB CDC protocol consumed by the ESP32-P4 host. Lines are deliberately
+// comma-delimited, versioned, and free of human log prefixes so partial boot
+// logs can be ignored safely by the receiver.
+static const char* serial_reason_token(uint8_t reason) {
+    switch (reason) {
+        case FLOCK_WIFI_OUI:  return "WIFI_OUI";
+        case FLOCK_BLE_OUI:   return "BLE_OUI";
+        case FLOCK_BLE_RAVEN: return "RAVEN";
+        case FLOCK_BLE_NAME:  return "BLE_NAME";
+        case FLOCK_WIFI_SIG:  return "WIFI_SIG";
+        case FLOCK_BLE_MFG:   return "BLE_MFG";
+        default:              return "UNKNOWN";
+    }
+}
+
+static void serial_emit_detection(const FlockDetectionEvent& event) {
+    const FlockHit& h = event.hit;
+    Serial.printf("FLOK1,D,%lu,%lu,%s,%s,%u,%s,%d,%lu,%lu,%lu,%u\n",
+                  (unsigned long)event.sequence,
+                  (unsigned long)event.event_ms,
+                  h.mac,
+                  h.band == 0 ? "WIFI" : "BLE",
+                  (unsigned)h.reason,
+                  serial_reason_token(h.reason),
+                  h.rssi,
+                  (unsigned long)h.count,
+                  (unsigned long)h.first_seen,
+                  (unsigned long)h.last_seen,
+                  flock_reason_confirmed(h.reason) ? 1U : 0U);
+}
+
+static void serial_drain_events() {
+    FlockDetectionEvent event;
+    while (flok.pop_event(event)) serial_emit_detection(event);
+
+    uint32_t now = millis();
+    if (now - serial_last_status_ms >= 5000) {
+        serial_last_status_ms = now;
+        Serial.printf("FLOK1,S,%lu,%d,%lu,%lu,%lu\n",
+                      (unsigned long)now,
+                      flok.hit_count,
+                      (unsigned long)flok.wifi_hits,
+                      (unsigned long)flok.ble_hits,
+                      (unsigned long)flok.dropped_events);
+    }
+}
 
 // ---------------------------------------------------------------------------
 static void splash(const char* step, uint16_t col) {
@@ -183,6 +233,13 @@ static void update_led(bool alert) {
 }
 
 static void draw_current() {
+    // A confirmed detection takes over the whole display no matter which
+    // screen is selected — the radar's tiny blips are easy to miss on a
+    // 1.47" panel, a full-screen flash isn't.
+    if (flok.alert_active()) {
+        scr_alert.draw();
+        return;
+    }
     switch (current_screen) {
         case 0: scr_radar.draw(0.0f); break;
         case 1: scr_list.draw(0.0f);  break;
@@ -195,6 +252,7 @@ void setup() {
     pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
     Serial.begin(115200);
     Serial.println("\n[FLOK] boot");
+    Serial.println("FLOK1,READY,1,ESP32-S3-LCD-1.47");
 
     display_init();
     led_mgr.begin();
@@ -230,6 +288,7 @@ void loop() {
                       flok.nearest_rssi());
     }
 
+    serial_drain_events();
     log_hits();
     draw_current();
     yield();

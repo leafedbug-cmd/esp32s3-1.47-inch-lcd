@@ -75,6 +75,8 @@ static const uint8_t FLOCK_GENERIC_OUIS[][3] = {
     {0xa4, 0xcf, 0x12},   // Espressif
     {0x3c, 0x71, 0xbf},   // Espressif
     {0x48, 0x27, 0xea},   // Samsung
+    {0xec, 0x1b, 0xbd},   // Silicon Labs — BLE/Zigbee SoC in countless unrelated products
+    {0x08, 0x3a, 0x88},   // Universal Global Scientific Industrial — broad ODM
 };
 static const int FLOCK_GENERIC_OUI_COUNT =
     sizeof(FLOCK_GENERIC_OUIS) / sizeof(FLOCK_GENERIC_OUIS[0]);

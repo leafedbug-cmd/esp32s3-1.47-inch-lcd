@@ -15,15 +15,20 @@ extern TFT_eSprite spr;     // Full-screen sprite for flicker-free rendering
 // Initialise display + backlight
 // -----------------------------------------------------------------------------
 inline void display_init() {
+    // Configure the backlight pin as GPIO *before* tft.init() — TFT_eSPI
+    // drives TFT_BL itself during init() (TFT_BL/TFT_BACKLIGHT_ON are set in
+    // platformio.ini), and on this core a digitalWrite() before any pinMode()
+    // call on that pin logs a "not set as GPIO" error.
+    pinMode(BACKLIGHT_PIN, OUTPUT);
+    digitalWrite(BACKLIGHT_PIN, HIGH);
+
     tft.init();
     tft.setRotation(SCREEN_ROTATION);
     tft.fillScreen(COLOR_BG);
     tft.setTextColor(COLOR_GREEN, COLOR_BG);
     tft.setTextDatum(TL_DATUM);
 
-    // Backlight — drive HIGH first as a guaranteed fallback, then apply PWM
-    pinMode(BACKLIGHT_PIN, OUTPUT);
-    digitalWrite(BACKLIGHT_PIN, HIGH);
+    // Backlight — HIGH already applied above as a guaranteed fallback; PWM follows.
     ledcAttach(BACKLIGHT_PIN, BACKLIGHT_FREQ, BACKLIGHT_RESOLUTION);
     ledcWrite(BACKLIGHT_PIN, BACKLIGHT_DEFAULT);
 

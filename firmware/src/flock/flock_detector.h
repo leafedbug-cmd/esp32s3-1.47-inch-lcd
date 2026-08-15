@@ -24,6 +24,7 @@
 #include <BLEDevice.h>
 #include <BLEScan.h>
 #include <BLEAdvertisedDevice.h>
+#include "freertos/queue.h"
 
 #include "flock_sig.h"
 
@@ -31,6 +32,7 @@
 #define FLOCK_HOP_MS          250     // channel dwell time (ms)
 #define FLOCK_ALERT_HOLD_MS   20000   // keep alerting this long after last hit
 #define FLOCK_BLE_WINDOW_MS   6000    // BLE scan restart cadence
+#define FLOCK_EVENT_QUEUE_LEN 96      // radio callbacks never wait on serial I/O
 
 struct FlockHit {
     char     mac[18];
@@ -41,6 +43,16 @@ struct FlockHit {
     uint32_t first_seen;
     uint32_t last_seen;
     uint32_t count;
+};
+
+// Immutable snapshot queued by the radio callbacks and drained by loop().
+// Keeping USB serial writes out of the WiFi/BLE callback tasks avoids missed
+// frames while still forwarding every accepted detection/repeat when the
+// consumer keeps up.
+struct FlockDetectionEvent {
+    uint32_t sequence;
+    uint32_t event_ms;
+    FlockHit hit;
 };
 
 class FlockDetector;
@@ -59,15 +71,22 @@ public:
     volatile uint32_t wifi_hits      = 0;
     volatile uint32_t ble_hits       = 0;
     volatile bool    fresh_hit       = false;  // pulsed for the LED/alert chirp
+    volatile uint32_t dropped_events = 0;
 
     void begin() {
         g_flock = this;
         _mutex  = xSemaphoreCreateMutex();
+        _event_queue = xQueueCreate(FLOCK_EVENT_QUEUE_LEN, sizeof(FlockDetectionEvent));
+    }
+
+    bool pop_event(FlockDetectionEvent& event) {
+        return _event_queue && xQueueReceive(_event_queue, &event, 0) == pdTRUE;
     }
 
     void start() {
         // ---- WiFi promiscuous ----
         WiFi.mode(WIFI_STA);
+        WiFi.STA.begin();          // wait for STA to actually start (tryConnect=false — no association)
         WiFi.disconnect(false, true);
         esp_wifi_set_promiscuous(false);
         wifi_promiscuous_filter_t filter = {};
@@ -158,6 +177,8 @@ private:
     BLEScan*            _ble_scan   = nullptr;
     _FlockBleCallback   _ble_cb;
     SemaphoreHandle_t   _mutex      = nullptr;
+    QueueHandle_t       _event_queue = nullptr;
+    uint32_t            _event_sequence = 0;
     volatile uint8_t    _channel    = 1;
     uint32_t            _last_hop   = 0;
     uint32_t            _last_ble   = 0;
@@ -225,7 +246,7 @@ private:
             }
         }
 
-        // Public-address OUI as a last-resort weak hit.
+        // Address bytes are needed below regardless of which reason fired.
         String addr = d.getAddress().toString();
         uint8_t o[3] = {0, 0, 0};
         if (addr.length() >= 8) {
@@ -233,8 +254,15 @@ private:
                 char h[3] = { addr[i * 3], addr[i * 3 + 1], '\0' };
                 o[i] = (uint8_t)strtol(h, nullptr, 16);
             }
-            if (reason == FLOCK_NONE && !flock_addr_ignorable(o) && flock_is_oui(o))
-                reason = FLOCK_BLE_OUI;
+        }
+
+        // Public-address OUI as a last-resort weak hit. Random/RPA addresses
+        // carry no real vendor info (skip via address-type, not just the
+        // LAA/multicast bit heuristic), and shared-vendor OUIs need the same
+        // "too generic without more proof" guard the WiFi path already uses.
+        if (reason == FLOCK_NONE && d.getAddressType() == BLE_ADDR_TYPE_PUBLIC &&
+            !flock_addr_ignorable(o) && flock_is_oui(o) && !flock_oui_is_generic(o)) {
+            reason = FLOCK_BLE_OUI;
         }
 
         if (reason == FLOCK_NONE) return;   // not a Flock signature
@@ -252,34 +280,56 @@ private:
         // Update existing entry?
         for (int i = 0; i < hit_count; i++) {
             if (strncmp(hits[i].mac, mac, 17) == 0) {
-                hits[i].rssi      = rssi;
-                hits[i].last_seen = millis();
-                hits[i].count++;
-                if (reason > hits[i].reason) hits[i].reason = reason;  // keep strongest
+                FlockHit& h = hits[i];
+                h.rssi      = rssi;
+                h.last_seen = millis();
+                h.count++;
+                if (reason > h.reason) h.reason = reason;  // keep strongest
                 if (flock_reason_confirmed(reason)) fresh_hit = true;
+                _queue_event(h);
                 xSemaphoreGive(_mutex);
                 return;
             }
         }
 
         // New entry — fully populate, then publish by bumping hit_count.
+        int idx;
         if (hit_count < FLOCK_MAX_HITS) {
-            int idx = hit_count;
-            FlockHit& h = hits[idx];
-            strncpy(h.mac, mac, 17); h.mac[17] = '\0';
-            h.oui[0] = oui[0]; h.oui[1] = oui[1]; h.oui[2] = oui[2];
-            h.rssi       = rssi;
-            h.band       = band;
-            h.reason     = reason;
-            h.first_seen = millis();
-            h.last_seen  = h.first_seen;
-            h.count      = 1;
-            hit_count    = idx + 1;                 // publish
-            if (band == 0) wifi_hits++; else ble_hits++;
-            fresh_hit = true;
+            idx = hit_count++;                       // publish
+        } else {
+            // Table full — evict the least-recently-seen device instead of
+            // silently dropping every new detection for the rest of the boot.
+            idx = 0;
+            for (int i = 1; i < hit_count; i++)
+                if (hits[i].last_seen < hits[idx].last_seen) idx = i;
         }
+        FlockHit& h = hits[idx];
+        strncpy(h.mac, mac, 17); h.mac[17] = '\0';
+        h.oui[0] = oui[0]; h.oui[1] = oui[1]; h.oui[2] = oui[2];
+        h.rssi       = rssi;
+        h.band       = band;
+        h.reason     = reason;
+        h.first_seen = millis();
+        h.last_seen  = h.first_seen;
+        h.count      = 1;
+        if (band == 0) wifi_hits++; else ble_hits++;
+        fresh_hit = true;
+        _queue_event(h);
 
         xSemaphoreGive(_mutex);
+    }
+
+    void _queue_event(const FlockHit& hit) {
+        if (!_event_queue) {
+            dropped_events++;
+            return;
+        }
+        FlockDetectionEvent event = {
+            .sequence = ++_event_sequence,
+            .event_ms = millis(),
+            .hit = hit,
+        };
+        if (xQueueSend(_event_queue, &event, 0) != pdTRUE) dropped_events++;
     }
 };
 
