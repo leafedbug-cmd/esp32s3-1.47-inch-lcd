@@ -5,6 +5,8 @@ A passive, **receive-only** counter-surveillance scanner for the
 Flock Safety ALPR cameras (and related Raven gear) and shows a live radar +
 alert on the 1.47" display, blinks the RGB LED, and logs detections to microSD.
 
+Repository recovery details: [docs/REPOSITORY-IDENTITY.md](docs/REPOSITORY-IDENTITY.md).
+
 > The device never transmits, jams, associates, or attacks anything. It only
 > receives 2.4 GHz Wi-Fi management frames and BLE advertisements that are
 > already broadcast in the clear — the same thing your phone's Wi-Fi scanner
