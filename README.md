@@ -7,6 +7,12 @@ alert on the 1.47" display, blinks the RGB LED, and logs detections to microSD.
 
 Repository recovery details: [docs/REPOSITORY-IDENTITY.md](docs/REPOSITORY-IDENTITY.md).
 
+## Find this repo again
+
+Search for `FLOK1`, `flock-detector`, `ESP32-S3-LCD-1.47`, `RAVEN`, or
+`flock_screen_alert`. Clone/branch recovery and build fingerprints are in
+[docs/REPOSITORY-IDENTITY.md](docs/REPOSITORY-IDENTITY.md).
+
 > The device never transmits, jams, associates, or attacks anything. It only
 > receives 2.4 GHz Wi-Fi management frames and BLE advertisements that are
 > already broadcast in the clear — the same thing your phone's Wi-Fi scanner
@@ -73,6 +79,24 @@ a 4-bit → 1-bit → low-speed fallback for older cards):
 millis,mac,band,reason,rssi,count
 18342,74:4c:a1:xx:xx:xx,WiFi,WIFI SIG,-63,4
 ```
+
+## USB serial companion protocol
+
+The male USB-A connector is also a native ESP32-S3 USB serial device. The
+`flock` firmware forwards every accepted detection/repeat to an ESP32-P4 host
+without doing serial I/O inside the radio callbacks. It emits newline-delimited
+protocol version 1 records:
+
+```text
+FLOK1,READY,1,ESP32-S3-LCD-1.47
+FLOK1,D,sequence,event_ms,mac,WIFI|BLE,reason_code,reason,rssi,count,first_seen,last_seen,confirmed
+FLOK1,S,uptime_ms,device_count,wifi_hits,ble_hits,dropped_events
+```
+
+The 96-entry event queue reports overflow in `dropped_events`. Human-readable
+boot diagnostics may share the port; consumers should ignore lines which do
+not start with `FLOK1,`. The matching P4 host and its CSV output are documented
+in that project's `docs/USB_COMPANIONS.md`.
 
 ---
 
