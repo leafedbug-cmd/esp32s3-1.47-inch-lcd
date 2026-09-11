@@ -15,18 +15,22 @@ extern TFT_eSprite spr;     // Full-screen sprite for flicker-free rendering
 // Initialise display + backlight
 // -----------------------------------------------------------------------------
 inline void display_init() {
+    // Configure the backlight pin as GPIO *before* tft.init() — TFT_eSPI
+    // drives TFT_BL itself during init() (TFT_BL/TFT_BACKLIGHT_ON are set in
+    // platformio.ini), and on this core a digitalWrite() before any pinMode()
+    // call on that pin logs a "not set as GPIO" error.
+    pinMode(BACKLIGHT_PIN, OUTPUT);
+    digitalWrite(BACKLIGHT_PIN, HIGH);
+
     tft.init();
     tft.setRotation(SCREEN_ROTATION);
     tft.fillScreen(COLOR_BG);
     tft.setTextColor(COLOR_GREEN, COLOR_BG);
     tft.setTextDatum(TL_DATUM);
 
-    // Backlight — drive HIGH first as a guaranteed fallback, then apply PWM
-    pinMode(BACKLIGHT_PIN, OUTPUT);
-    digitalWrite(BACKLIGHT_PIN, HIGH);
-    ledcSetup(BACKLIGHT_CHANNEL, BACKLIGHT_FREQ, BACKLIGHT_RESOLUTION);
-    ledcAttachPin(BACKLIGHT_PIN, BACKLIGHT_CHANNEL);
-    ledcWrite(BACKLIGHT_CHANNEL, BACKLIGHT_DEFAULT);
+    // Backlight — HIGH already applied above as a guaranteed fallback; PWM follows.
+    ledcAttach(BACKLIGHT_PIN, BACKLIGHT_FREQ, BACKLIGHT_RESOLUTION);
+    ledcWrite(BACKLIGHT_PIN, BACKLIGHT_DEFAULT);
 
     // Full-screen sprite (uses PSRAM)
     spr.setColorDepth(16);
@@ -34,7 +38,7 @@ inline void display_init() {
 }
 
 inline void display_set_brightness(uint8_t brightness) {
-    ledcWrite(BACKLIGHT_CHANNEL, brightness);
+    ledcWrite(BACKLIGHT_PIN, brightness);
 }
 
 // Push the sprite to the display (double-buffer flip)
@@ -132,7 +136,34 @@ inline void draw_bar(int x, int y, int w, const char* label, int value_pct,
     spr.drawString(buf, x + w, y + BAR_H / 2);
 }
 
-// Draw a value label pair: "LABEL  VALUE"
+// Draw a full-width bar (no label area) — used in portrait mode for big bars
+// Percentage drawn as text to the right of the bar
+inline void draw_full_bar(int x, int y, int w, int value_pct,
+                           uint16_t bar_color = COLOR_GREEN) {
+    if (value_pct < 0) value_pct = 0;
+    if (value_pct > 100) value_pct = 100;
+    if (value_pct >= 90) bar_color = COLOR_RED;
+    else if (value_pct >= 75) bar_color = COLOR_ORANGE;
+
+    int pct_w = 26;         // px reserved for "100%" text
+    int bw    = w - pct_w;
+
+    spr.fillRect(x, y, bw, BAR_H, COLOR_BG_PANEL);
+    spr.drawRect(x, y, bw, BAR_H, COLOR_GREY_DARK);
+
+    int fill_w = (bw - 2) * value_pct / 100;
+    if (fill_w > 0)
+        spr.fillRect(x + 1, y + 1, fill_w, BAR_H - 2, bar_color);
+
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%d%%", value_pct);
+    spr.setTextFont(FONT_TINY);
+    spr.setTextColor(COLOR_WHITE, COLOR_BG);
+    spr.setTextDatum(ML_DATUM);
+    spr.drawString(buf, x + bw + 2, y + BAR_H / 2);
+}
+
+
 inline void draw_kv(int x, int y, const char* key, const char* val,
                     uint16_t val_color = COLOR_CYAN) {
     spr.setTextFont(FONT_TINY);

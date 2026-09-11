@@ -97,17 +97,19 @@
 #define TOUCH_SWIPE_MIN_PX      40    // minimum swipe distance (display-relative px)
 
 // -----------------------------------------------------------------------------
-// Display dimensions (landscape orientation)
+// Display dimensions (portrait orientation — USB port at bottom)
+// rotation=0: portrait, top of screen away from USB
+// rotation=2: portrait inverted (try if image is upside-down)
 // -----------------------------------------------------------------------------
-#define SCREEN_WIDTH    320
-#define SCREEN_HEIGHT   172
-#define SCREEN_ROTATION 1       // 0=portrait, 1=landscape
+#define SCREEN_WIDTH    172
+#define SCREEN_HEIGHT   320
+#define SCREEN_ROTATION 0
 
 // -----------------------------------------------------------------------------
 // Screen timing
 // -----------------------------------------------------------------------------
-#define SCREEN_COUNT          6
-#define AUTO_ROTATE_INTERVAL  6000   // ms between auto-rotation
+#define SCREEN_COUNT          7
+#define AUTO_ROTATE_INTERVAL  4000   // ms between auto-rotation
 #define FETCH_INTERVAL        5000   // ms between API polls
 #define CLOCK_TICK_INTERVAL   1000   // ms for clock/animation tick
 

@@ -1,7 +1,7 @@
 #pragma once
 // =============================================================================
 // Blip Terminal - Cyberpunk / BuggedLab Theme
-// 320x172 landscape display
+// 172x320 portrait display
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -31,6 +31,7 @@
 
 #define COLOR_YELLOW        0xFFE0  // Caution
 #define COLOR_PURPLE        0x781F  // Blip accent
+#define COLOR_PURPLE_DIM    0x3C0F  // Dim purple
 
 // Status indicator colors
 #define COLOR_STATUS_OK     COLOR_GREEN
@@ -39,27 +40,26 @@
 #define COLOR_STATUS_OFF    COLOR_GREY_DIM
 
 // -----------------------------------------------------------------------------
-// Layout constants (320x172 landscape)
+// Layout constants (172x320 portrait)
 // -----------------------------------------------------------------------------
-#define HEADER_H            18      // Top header bar height
-#define FOOTER_H            14      // Bottom status bar height
+#define HEADER_H            20      // Top header bar height
+#define FOOTER_H            16      // Bottom status bar height
 #define CONTENT_Y           (HEADER_H + 1)
-#define CONTENT_H           (SCREEN_HEIGHT - HEADER_H - FOOTER_H - 2)
+#define CONTENT_H           (SCREEN_HEIGHT - HEADER_H - FOOTER_H - 2)  // 282
 #define CONTENT_X           2
-#define CONTENT_W           (SCREEN_WIDTH - 4)
+#define CONTENT_W           (SCREEN_WIDTH - 4)  // 168
 
-// Column layouts
+// Portrait column layout (2 columns, ~82px each)
 #define COL1_X              2
-#define COL2_X              108
-#define COL3_X              214
-#define COL_W               100
-#define COL_W_HALF          48
+#define COL2_X              88
+#define COL_W               82
+#define COL_W_HALF          40
 
-// Bar graph dimensions
-#define BAR_H               8
-#define BAR_FULL_W          90
-#define SPARKLINE_H         24
-#define SPARKLINE_W         80
+// Bar graph dimensions (bigger for portrait readability)
+#define BAR_H               12
+#define BAR_FULL_W          140
+#define SPARKLINE_H         40      // taller sparklines in portrait
+#define SPARKLINE_W         164     // near-full width sparklines
 #define SPARKLINE_POINTS    40
 
 // -----------------------------------------------------------------------------

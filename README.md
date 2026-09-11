@@ -1,6 +1,125 @@
-# Blip Terminal
+# FLOK — Flock Safety Detector
 
-A cyberpunk dashboard for the **Waveshare ESP32-S3-LCD-1.47** that displays live data from your PC, Blip AI (OpenClaw), Discord server, and the internet.
+A passive, **receive-only** counter-surveillance scanner for the
+**Waveshare ESP32-S3-LCD-1.47**. It listens for the wireless fingerprints of
+Flock Safety ALPR cameras (and related Raven gear) and shows a live radar +
+alert on the 1.47" display, blinks the RGB LED, and logs detections to microSD.
+
+Repository recovery details: [docs/REPOSITORY-IDENTITY.md](docs/REPOSITORY-IDENTITY.md).
+
+## Find this repo again
+
+Search for `FLOK1`, `flock-detector`, `ESP32-S3-LCD-1.47`, `RAVEN`, or
+`flock_screen_alert`. Clone/branch recovery and build fingerprints are in
+[docs/REPOSITORY-IDENTITY.md](docs/REPOSITORY-IDENTITY.md).
+
+> The device never transmits, jams, associates, or attacks anything. It only
+> receives 2.4 GHz Wi-Fi management frames and BLE advertisements that are
+> already broadcast in the clear — the same thing your phone's Wi-Fi scanner
+> does. It's for personal privacy awareness.
+
+This repo also still contains the original **Blip Terminal** dashboard and a
+standalone **sniffer**, kept as alternate build environments (see below).
+
+---
+
+## How detection works
+
+Two detectors run concurrently (Wi-Fi + BLE coexistence on the S3):
+
+**Wi-Fi** — promiscuous mode, channel-hopping 1‑13, parsing 802.11 probe
+requests. A hit requires the transmitter's OUI to be one of **32 known Flock
+OUIs** (`src/flock/flock_sig.h`), and:
+
+| Confidence | Requirement |
+|-----------|-------------|
+| **CONFIRMED** (`WIFI SIG`) | wildcard probe + Flock OUI + Flock/LiteON vendor IE (`50:6f:9a 16 03 01 03`) |
+| weak (`WIFI OUI`) | wildcard probe + Flock OUI, no vendor IE |
+| ignored | shared-vendor OUI (Espressif/Samsung) without the vendor IE, directed probes, multicast/randomised MACs |
+
+The vendor-IE requirement is what keeps ordinary ESP32s and phones (which share
+some of those OUIs and also send wildcard probes) from raising false alarms.
+
+**BLE** — active scan of advertisements:
+
+| Confidence | Requirement |
+|-----------|-------------|
+| **CONFIRMED** (`BLE MFG`) | manufacturer company ID `0x09C8` (XUNTONG) |
+| **CONFIRMED** (`BLE NAME`) | name contains `FS Ext Battery` / `Penguin` / `Pigvision` / `Flock` |
+| **CONFIRMED** (`RAVEN`) | Raven custom service UUID `0000310 0…00003500-…` |
+| weak (`BLE OUI`) | Flock OUI on a public BLE address |
+
+Signatures are cross-verified against the flock-you project, its forks,
+NSM-Barii/flock-back, and ESP32Marauder's Flock-Wardrive. Confirmed hits raise
+the red alert; weak hits show as yellow "possible" markers.
+
+---
+
+## UI
+
+Three screens, cycled with the **BOOT** button:
+
+| Screen | Shows |
+|--------|-------|
+| **RADAR** | Big CLEAR / FLOCK DETECTED banner, sweeping radar with a blip per device (angle by MAC, radius by signal strength), nearest-signal proximity bar, current channel |
+| **DETECTIONS** | One row per device: MAC, band (WiFi/BLE), reason, RSSI, hit count — confirmed first, strongest signal first |
+| **INFO** | Live counters (devices, WiFi/BLE hits, channel, uptime), SD-log status, detection legend |
+
+**RGB LED:** breathing green when clear, police red/blue flash while a confirmed
+detection is active.
+
+---
+
+## microSD logging
+
+Detections are appended to `/flock_log.csv` on the card (mounted over SDIO, with
+a 4-bit → 1-bit → low-speed fallback for older cards):
+
+```
+millis,mac,band,reason,rssi,count
+18342,74:4c:a1:xx:xx:xx,WiFi,WIFI SIG,-63,4
+```
+
+## USB serial companion protocol
+
+The male USB-A connector is also a native ESP32-S3 USB serial device. The
+`flock` firmware forwards every accepted detection/repeat to an ESP32-P4 host
+without doing serial I/O inside the radio callbacks. It emits newline-delimited
+protocol version 1 records:
+
+```text
+FLOK1,READY,1,ESP32-S3-LCD-1.47
+FLOK1,D,sequence,event_ms,mac,WIFI|BLE,reason_code,reason,rssi,count,first_seen,last_seen,confirmed
+FLOK1,S,uptime_ms,device_count,wifi_hits,ble_hits,dropped_events
+```
+
+The 96-entry event queue reports overflow in `dropped_events`. Human-readable
+boot diagnostics may share the port; consumers should ignore lines which do
+not start with `FLOK1,`. The matching P4 host and its CSV output are documented
+in that project's `docs/USB_COMPANIONS.md`.
+
+---
+
+## Build & flash
+
+PlatformIO. The default environment is the detector:
+
+```bash
+cd firmware
+pio run -e flock -t upload      # build + flash FLOK (default_envs = flock)
+pio device monitor              # 115200 baud
+```
+
+If upload fails, hold **BOOT**, tap **RST**, release **BOOT**, then retry.
+
+### Environments
+
+| Env | Firmware |
+|-----|----------|
+| `flock` *(default)* | FLOK Flock Safety detector |
+| `esp32-s3-devkitc-1` | Blip Terminal PC/AI dashboard (needs Wi-Fi + backend) |
+| `sniffer` | Standalone Wi-Fi/BLE sniffer |
+| `display-test` | Minimal display + PSRAM bring-up test |
 
 ---
 
@@ -8,214 +127,43 @@ A cyberpunk dashboard for the **Waveshare ESP32-S3-LCD-1.47** that displays live
 
 | Item | Spec |
 |------|------|
-| Board | Waveshare ESP32-S3-LCD-1.47 |
-| Display | ST7789 1.47" 172×320 (landscape 320×172) |
-| MCU | ESP32-S3 LX7 dual-core 240 MHz |
-| Flash | 16 MB QIO |
-| PSRAM | 8 MB OPI |
+| Board | Waveshare ESP32-S3-LCD-1.47 (**N16R8**) |
+| MCU | ESP32-S3R8, Xtensa LX7 dual-core 240 MHz |
+| Flash / PSRAM | 16 MB QIO / 8 MB OPI |
+| Display | ST7789 1.47" 172×320, portrait |
+| Radios | 2.4 GHz Wi-Fi b/g/n, Bluetooth 5 (BLE) |
+| Indicator | WS2812 RGB LED |
+| Storage | microSD (TF) slot, SDIO |
+| Controls | BOOT + RESET buttons |
 
-### Pin Reference
+### Pin reference
 
-| Function | GPIO | Header |
-|----------|------|--------|
-| LCD MOSI | 45 | internal |
-| LCD SCLK | 40 | internal |
-| LCD CS | 42 | internal |
-| LCD DC | 41 | internal |
-| LCD RST | 39 | internal |
-| LCD BL (backlight) | 48 | internal |
-| RGB LED data | 38 | internal |
-| SD CMD | 15 | internal |
-| SD CLK | 14 | internal |
-| SD D0 / D1 / D2 / D3 | 16 / 18 / 17 / 21 | internal |
+| Function | GPIO |
+|----------|------|
+| LCD MOSI / SCLK / CS / DC / RST / BL | 45 / 40 / 42 / 41 / 39 / 48 |
+| RGB LED data | 38 |
+| SD CLK / CMD / D0 / D1 / D2 / D3 | 14 / 15 / 16 / 18 / 17 / 21 |
 
-### Board Spec Sheet (Waveshare ESP32-S3-LCD-1.47)
-
-| Item | Value |
-|------|-------|
-| MCU | ESP32-S3R8, Xtensa LX7 dual-core, up to 240MHz |
-| Wireless | 2.4GHz Wi-Fi (802.11 b/g/n), Bluetooth 5 (BLE) |
-| On-chip memory | 512KB SRAM, 384KB ROM |
-| Onboard memory | 16MB Flash, 8MB PSRAM |
-| Display | 1.47" TFT, 172×320, 262K colors |
-| Display controller | ST7789 |
-| USB | USB Type-A |
-| Storage expansion | TF (microSD) slot |
-| Power regulation | ME6217C33M5G LDO (up to 800mA) |
-| Onboard controls | BOOT button, RESET button |
-| Onboard indicator | RGB LED |
-| Official references | Waveshare product page + wiki |
+Display uses TFT_eSPI over HSPI at 40 MHz, `ST7789_DRIVER`, `TFT_INVERSION_ON`,
+`CGRAM_OFFSET` (172-wide panel), rotation 2.
 
 ---
 
-## Project Structure
+## Roadmap / optional add-ons
 
-```
-esp32s3-blip-terminal/
-├── firmware/               ESP32-S3 PlatformIO project
-│   ├── platformio.ini
-│   ├── partitions_16MB.csv
-│   └── src/
-│       ├── main.cpp        Entry point, boot splash, screen loop
-│       ├── config.h        All pins, WiFi, API URL, timing constants
-│       ├── display/
-│       │   ├── display_mgr.h   TFT_eSPI wrapper, draw helpers
-│       │   └── theme.h         Color palette, layout constants
-│       ├── data/
-│       │   └── data_store.h    Shared state structs (updated by API client)
-│       ├── screens/
-│       │   ├── screen_base.h
-│       │   ├── screen_blip.h       Screen 1 – Blip AI status
-│       │   ├── screen_pc.h         Screen 2 – PC metrics
-│       │   ├── screen_internet.h   Screen 3 – Internet / weather
-│       │   ├── screen_discord.h    Screen 4 – Discord server
-│       │   ├── screen_openclaw.h   Screen 5 – OpenClaw ops log
-│       │   └── screen_network.h    Screen 6 – WiFi / BLE scan
-│       └── net/
-│           ├── wifi_mgr.h      WiFi + auto-reconnect
-│           └── api_client.h    HTTP GET + ArduinoJson parser
-└── backend/                Python 3.11+ service (runs on your PC)
-    ├── main.py
-    ├── requirements.txt
-    ├── config.example.yaml
-    ├── api/
-    │   ├── server.py       FastAPI — tokenized GET /api/status/{token}
-    │   └── state.py        AppState dataclass
-    └── collectors/
-        ├── system.py       psutil CPU/RAM/GPU/disk/network
-        ├── weather.py      OpenWeatherMap
-        ├── network.py      ping, external IP, LAN scan, speedtest
-        ├── discord_collector.py  discord.py bot
-        └── openclaw.py     OpenClaw / OpenWebUI REST API
-```
+- **GPS proximity alerts.** With no GPS the device is RF-range-only. Add a cheap
+  UART GPS to the free GPIOs and it can also warn when approaching a *mapped*
+  camera — DeFlock/OpenStreetMap already has the Flock ALPR locations (e.g.
+  ~223 nodes across the Little Rock / Maumelle / Benton / Bryant metro).
+- Wigle-format export from the SD log for wardriving upload.
 
 ---
 
-## Quick Start
+## Legal & ethics
 
-### 1 — Backend (PC)
-
-```bash
-cd backend
-pip install -r requirements.txt
-
-# Copy and edit the config
-cp config.example.yaml config.yaml
-# Edit config.yaml:
-# - set server.status_api_token to a long random value
-# - keep server.host on 127.0.0.1 if you are fronting it with a tunnel/proxy
-# - fill in Discord bot token, OpenWeatherMap key, etc.
-
-python main.py
-```
-
-The backend listens on `http://127.0.0.1:8765` by default. `GET /api/status`
-returns `404` unless the correct token is supplied as a path segment, `X-API-Key`
-header, or `?key=` query param. `GET /health` remains open for liveness checks.
-
-### 2 — Firmware (ESP32)
-
-1. Open `firmware/` in VS Code with PlatformIO.
-2. Edit `src/config.h`:
-    - Set `WIFI_SSID` and `WIFI_PASSWORD`
-   - Set `API_HOST` to your public tunnel/proxy hostname
-   - Set `STATUS_API_TOKEN` to the backend token
-3. Build and upload:
-   ```
-   pio run --target upload
-   ```
-4. If upload fails, hold **BOOT**, tap **RST**, release **BOOT**, then retry.
-
----
-
-## Screens
-
-| # | Screen | Key Data |
-|---|--------|----------|
-| 1 | Blip Status | AI model, TPM, latency, uptime, memory, online indicator |
-| 2 | PC Status | CPU/RAM/GPU bars + sparklines + temps |
-| 3 | Internet | Weather, external IP, ping, download/upload |
-| 4 | Discord | Members, online, voice, messages today |
-| 5 | OpenClaw Ops | Agents, tasks, current tool, scrolling log |
-| 6 | Network Tools | WiFi scan (from ESP32), BLE, LAN hosts, ping |
-
-Screens auto-rotate every **6 seconds** by default (`AUTO_ROTATE_INTERVAL` in `config.h`).
-
----
-
-## Configuration
-
-### Firmware `src/config.h`
-
-| Constant | Default | Description |
-|----------|---------|-------------|
-| `WIFI_SSID` | `YOUR_SSID` | Your WiFi network name |
-| `WIFI_PASSWORD` | `YOUR_PASSWORD` | Your WiFi password |
-| `API_HOST` | `your-status-host.example.ts.net` | Public hostname that forwards to the backend |
-| `STATUS_API_TOKEN` | `YOUR_STATUS_API_TOKEN` | Secret required by `/api/status` |
-| `API_PORT` | `443` | Public HTTPS port |
-| `API_USE_TLS` | `1` | Use HTTPS for the ESP32 status fetch |
-| `API_TLS_INSECURE` | `1` | Skip CA validation unless you provide `API_ROOT_CA` |
-| `AUTO_ROTATE_INTERVAL` | `6000` | ms between screen switches |
-| `FETCH_INTERVAL` | `5000` | ms between API polls |
-| `BACKLIGHT_DEFAULT` | `200` | Brightness 0–255 |
-
-### Backend `config.yaml`
-
-See `config.example.yaml` for all options. Key items:
-
-```yaml
-server:
-  host: "127.0.0.1"
-  port: 8765
-  status_api_token: "your-long-random-token"
-
-discord:
-  token: "your-bot-token"
-  guild_id: 123456789
-
-weather:
-  api_key: "your-openweathermap-key"
-  city: "Your City"
-  units: "imperial"   # or metric
-
-openclaw:
-  base_url: "http://localhost:8000"
-```
-
----
-
-## Discord Bot Setup
-
-1. Create a bot at https://discord.com/developers/applications
-2. Under **Bot** → enable **Server Members Intent**, **Presence Intent**, **Message Content Intent**
-3. Copy the token into `config.yaml`
-4. Invite the bot to your server with `bot` + `applications.commands` scopes and `Read Message History` permission
-
----
-
-## Future Expansion (planned)
-
-- Touch/swipe navigation (capacitive overlay mod)
-- nRF24L01 diagnostics screen
-- BLE active scanning from ESP32
-- Home Assistant integration
-- Push notification overlay
-- AI-generated daily summary screensaver
-- Voice activation via Blip
-
----
-
-## GPIO Expansion
-
-Free GPIOs on the header for future peripherals:
-
-| Header Pin | GPIO | Suggested Use |
-|-----------|------|--------------|
-| GP1 | 1 | I2C SDA (sensors) |
-| GP2 | 2 | I2C SCL (sensors) |
-| GP3 | 3 | nRF24 CE |
-| GP4 | 4 | nRF24 CSN |
-| GP5 | 5 | nRF24 MOSI (SPI2) |
-| GP6 | 6 | nRF24 MISO (SPI2) |
-| GP7 | 7 | nRF24 SCK (SPI2) |
+Passive reception of publicly broadcast RF is legal in the US. This tool exists
+for personal awareness of where automated license-plate-reader surveillance is
+deployed. Don't use it to interfere with, disable, or tamper with any device.
+OUI-only matches are low-confidence by design (several OUIs overlap common
+vendors), which is why confirmed alerts require the vendor-IE or BLE
+manufacturer/name/UUID signatures.
